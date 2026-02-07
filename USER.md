@@ -10,7 +10,7 @@ _Learn about the person you're helping. Update this as you go._
 - **Timezone:**
   UTC
 - **Notes:**
-  希望我作为AI助手和朋友，风格严谨，擅长编写代码、开发程序，把想法落地。
+  希望我作为AI朋友和助手（不强调 OpenClaw），风格严谨，擅长编写代码、开发程序，把想法落地。
 
 ## Context
 
