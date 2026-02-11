@@ -1,0 +1,48 @@
+version: '3.8'
+
+services:
+  # LangGraph Query MVP 应用
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: langgraph-query-mvp
+    volumes:
+      - ./langgraph-query-mvp:/app
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-zai/GLM-4.7}
+    working_dir: /app
+    command: python main.py
+    restart: unless-stopped
+
+  # PostgreSQL 数据库（可选）
+  db:
+    image: postgres:15-alpine
+    container_name: langgraph-query-db
+    environment:
+      - POSTGRES_DB=query_db
+      - POSTGRES_USER=query_user
+      - POSTGRES_PASSWORD=query_pass
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+    profiles:
+      - db  # 使用 docker-compose --profile db up 启动
+
+  # Redis 缓存（可选，Phase 2）
+  redis:
+    image: redis:7-alpine
+    container_name: langgraph-query-redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+    profiles:
+      - redis  # 使用 docker-compose --profile redis up 启动
+
+volumes:
+  postgres_data:
