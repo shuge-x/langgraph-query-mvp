@@ -8,12 +8,21 @@
 
 ## 1. 系统架构
 
-### 1.1 整体架构
+### 1.1 整体架构（支持多轮对话）
 
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                     用户界面层                            │
 │              (CLI / Web Interface)                       │
+└────────────────────┬────────────────────────────────────┘
+                     │
+                     ▼
+┌─────────────────────────────────────────────────────────┐
+│                   对话管理层                             │
+│              (Conversation Memory)                       │
+│  - 保存历史对话                                          │
+│  - 维护上下文信息                                        │
+│  - 指代消解                                              │
 └────────────────────┬────────────────────────────────────┘
                      │
                      ▼
@@ -38,7 +47,9 @@
 └─────────────────────────────────────────────────────────┘
 ```
 
-### 1.2 智能体协作流程
+### 1.2 智能体协作流程（多轮对话）
+
+#### 单轮查询流程
 
 ```
 用户输入: "统计用户总数"
@@ -50,26 +61,37 @@
 │   - schema: None                                       │
 │   - sql: None                                          │
 │   - result: None                                       │
+│   - history: []                                        │
+│   - context: {}                                        │
+└────────────────────┬─────────────────────────────────┘
+                     │
+                     ▼
+┌──────────────────────────────────────────────────────┐
+│ Context Agent（多轮对话）                             │
+│   - 检查是否有历史对话                                  │
+│   - 提取上下文信息                                    │
+│   - 指代消解（"它"、"这个"等）                         │
+│   - 输出: context={last_query, last_schema, ...}    │
 └────────────────────┬─────────────────────────────────┘
                      │
                      ▼
 ┌──────────────────────────────────────────────────────┐
 │ Intent Agent                                         │
-│   - 分析用户意图                                      │
+│   - 分析用户意图（结合上下文）                         │
 │   - 输出: intent="count", metrics=["users"]          │
 └────────────────────┬─────────────────────────────────┘
                      │
                      ▼
 ┌──────────────────────────────────────────────────────┐
 │ Schema Agent                                         │
-│   - 检索相关表和字段                                  │
+│   - 检索相关表和字段（结合上下文）                     │
 │   - 输出: schema={tables: ["users"], fields: [...]}  │
 └────────────────────┬─────────────────────────────────┘
                      │
                      ▼
 ┌──────────────────────────────────────────────────────┐
 │ SQL Agent                                            │
-│   - 生成 SQL 语句                                     │
+│   - 生成 SQL 语句（结合上下文）                        │
 │   - 输出: sql="SELECT COUNT(*) FROM users"           │
 └────────────────────┬─────────────────────────────────┘
                      │
@@ -82,7 +104,32 @@
 └────────────────────┬─────────────────────────────────┘
                      │
                      ▼
+┌──────────────────────────────────────────────────────┐
+│ 保存对话历史                                          │
+│   - 保存到 ConversationHistory                        │
+│   - 更新上下文                                        │
+└────────────────────┬─────────────────────────────────┘
+                     │
+                     ▼
                 返回给用户
+```
+
+#### 多轮对话示例
+
+```
+第 1 轮：
+用户: "按城市统计用户数量"
+系统: 返回各城市用户数量
+    ↓
+第 2 轮：
+用户: "上海的"
+Context Agent: 理解"上海的"指城市="上海"
+系统: 返回上海的用户数量
+    ↓
+第 3 轮：
+用户: "按年龄分组"
+Context Agent: 理解要在城市="上海"的基础上按年龄分组
+系统: 返回上海各年龄段的用户数量
 ```
 
 ---
@@ -94,12 +141,14 @@ langgraph-query-mvp/
 ├── agents/                      # 智能体实现
 │   ├── __init__.py
 │   ├── intent_agent.py          # 意图分析 Agent
+│   ├── context_agent.py         # 上下文 Agent（多轮对话）
 │   ├── schema_agent.py          # Schema 检索 Agent
 │   ├── sql_agent.py             # SQL 生成 Agent
 │   └── executor_agent.py        # 查询执行 Agent
 ├── models/                      # 数据模型
 │   ├── __init__.py
-│   └── state.py                # LangGraph 状态定义
+│   ├── state.py                 # LangGraph 状态定义
+│   └── conversation.py          # 对话历史模型
 ├── graph.py                     # LangGraph 编排
 ├── main.py                      # 主程序入口（待完善）
 ├── simple_test.py               # 简单测试
@@ -119,7 +168,7 @@ langgraph-query-mvp/
 
 ## 3. 数据模型
 
-### 3.1 QueryState（LangGraph 状态）
+### 3.1 QueryState（LangGraph 状态 - 支持多轮对话）
 
 ```python
 from typing import Optional, List, Dict, Any
@@ -137,6 +186,58 @@ class QueryState(BaseModel):
     sql: Optional[str] = Field(default=None, description="生成的 SQL")
     result: Optional[List[Dict[str, Any]]] = Field(default=None, description="查询结果")
     error: Optional[str] = Field(default=None, description="错误信息")
+    history: List[Dict[str, Any]] = Field(default_factory=list, description="历史对话记录")
+    context: Optional[Dict[str, Any]] = Field(default=None, description="当前上下文信息")
+```
+
+### 3.2 ConversationHistory（对话历史记录）
+
+```python
+from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field
+from datetime import datetime
+
+class ConversationTurn(BaseModel):
+    """单次对话记录"""
+    
+    turn_id: str = Field(description="对话轮次 ID")
+    timestamp: datetime = Field(default_factory=datetime.now, description="时间戳")
+    question: str = Field(description="用户问题")
+    intent: Optional[str] = Field(default=None, description="意图")
+    schema: Optional[Dict[str, Any]] = Field(default=None, description="Schema")
+    sql: Optional[str] = Field(default=None, description="生成的 SQL")
+    result: Optional[List[Dict[str, Any]]] = Field(default=None, description="查询结果")
+    context: Optional[Dict[str, Any]] = Field(default=None, description="上下文")
+
+class ConversationHistory(BaseModel):
+    """对话历史管理"""
+    
+    conversation_id: str = Field(description="对话 ID")
+    turns: List[ConversationTurn] = Field(default_factory=list, description="对话轮次列表")
+    max_turns: int = Field(default=10, description="最大轮次")
+    
+    def add_turn(self, turn: ConversationTurn) -> None:
+        """添加对话轮次"""
+        self.turns.append(turn)
+        if len(self.turns) > self.max_turns:
+            self.turns = self.turns[-self.max_turns:]
+    
+    def get_recent_turns(self, count: int = 3) -> List[ConversationTurn]:
+        """获取最近的对话轮次"""
+        return self.turns[-count:]
+    
+    def get_context_summary(self) -> str:
+        """获取上下文摘要"""
+        if not self.turns:
+            return ""
+        
+        summary_lines = []
+        for turn in self.turns[-3:]:
+            summary_lines.append(f"Q: {turn.question}")
+            if turn.context:
+                summary_lines.append(f"Context: {turn.context}")
+        
+        return "\n".join(summary_lines)
 ```
 
 ### 3.2 示例数据库 Schema

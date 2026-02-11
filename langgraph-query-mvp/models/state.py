@@ -22,11 +22,14 @@ class TableInfo(BaseModel):
     description: str = Field(description="表说明")
     columns: List[ColumnInfo] = Field(default_factory=list, description="字段列表")
 
-# LangGraph 状态
+# LangGraph 状态（支持多轮对话）
 class QueryState(TypedDict):
     # 输入
     user_query: str
-    conversation_history: List[Dict]
+    conversation_history: List[Dict]  # 历史对话记录
+
+    # Context Agent 输出（多轮对话）
+    context: Optional[Dict]  # 当前上下文信息
 
     # Intent Agent 输出
     intent: Optional[Dict]
